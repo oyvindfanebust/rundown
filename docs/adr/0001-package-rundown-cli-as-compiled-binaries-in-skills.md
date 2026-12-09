@@ -152,13 +152,17 @@ defends against. The two never touch.
 - The swap is verify-then-replace, with a liveness check in the middle. The worker downloads this
   platform's asset and its SHA-256 checksum (§2), verifies the checksum before making the file
   executable, then runs the candidate once with the version flag; it must exit zero and report the
-  expected version. Only then is it renamed over the target. The candidate is written to a
+  expected version. The candidate runs with the worker marker removed from its environment, so it
+  answers as the CLI rather than as a second worker. Only then is it renamed over the target. The candidate is written to a
   fixed-name temporary file in the same directory as the target, so the rename is a
   same-filesystem atomic swap (which is why §2 requires a user-writable install dir) and a killed
   worker leaves at most one stale file that the next run overwrites rather than accumulating debris.
   The target is resolved through symlinks first, so the installer's convenience symlink is never
-  replaced by a regular file. Network reads carry an abort timeout, so a hung worker cannot linger as
-  an orphaned process.
+  replaced by a regular file. Only a compiled binary swaps: under the Bun runtime the running
+  executable is Bun itself, so a worker started from a script records a refusal instead. Network
+  reads carry an abort timeout, so a hung worker cannot linger as an orphaned process. Discovery and
+  the checksum file use a short fixed timeout; the binary download aborts when it stops making
+  progress or passes a generous overall ceiling, so a slow link still completes it.
 - The liveness check is what stops a bad release, and it is the reason self-update can ship enabled
   by default in its first release. A binary that does not start would otherwise reach every install
   within a day and leave users on a `rundown` that cannot update out of the problem; the causes are

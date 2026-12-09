@@ -400,8 +400,27 @@ export async function armUpdateCheck(deps: UpdateGateDeps): Promise<GateDecision
 /** The stable "latest" pointer. A redirect, not the JSON API — see {@link discoverLatestVersion}. */
 export const RELEASES_LATEST_URL = "https://github.com/oyvindfanebust/rundown/releases/latest";
 
-/** How long a network read may take before it is abandoned. */
+/**
+ * How long a small network read may take before it is abandoned: discovery and
+ * the checksum file. The binary download has its own budget, below.
+ */
 export const NETWORK_TIMEOUT_MS = 10_000;
+
+/**
+ * How long the binary download may go without receiving a byte before it is
+ * abandoned. The asset is tens of megabytes, so a fixed short timeout over the
+ * whole body would fail every check on a slow link. The timer resets on every
+ * chunk, so a slow download that keeps making progress completes and a stalled
+ * one is still cut off.
+ */
+export const DOWNLOAD_STALL_MS = 30_000;
+
+/**
+ * The overall ceiling on the binary download, so a connection that trickles a byte
+ * at a time cannot keep the detached worker alive indefinitely. Thirty minutes
+ * fits the asset on a link well under 1 Mbit/s.
+ */
+export const DOWNLOAD_MAX_MS = 30 * 60 * 1000;
 
 /** What discovery learned, or why it learned nothing. Both are recordable as-is. */
 export type Discovery =
@@ -589,6 +608,7 @@ export type SwapRefusal =
   | "download-failed"
   | "write-failed"
   | "rename-failed"
+  | "not-compiled"
   | "unexpected-error";
 
 /**
@@ -618,6 +638,65 @@ async function swapStage<T>(reason: SwapRefusal, run: () => Promise<T>): Promise
 
 export type SwapResult = { ok: true } | { ok: false; reason: SwapRefusal };
 
+/**
+ * Fetch a body, aborting when no bytes arrive for `stallMs` or the whole read
+ * passes `maxMs`. The stall timer covers waiting for the response headers and
+ * restarts on every chunk. Each wait is raced against the abort as well as
+ * signalled to fetch, so a body that ignores the signal cannot hold the read open.
+ * A non-OK response is `asset-missing`; everything else that throws is left for
+ * the caller's stage to attribute.
+ */
+async function fetchWithStallTimeout(
+  fetchFn: typeof fetch,
+  url: string,
+  stallMs: number,
+  maxMs: number,
+): Promise<Uint8Array> {
+  const stall = new AbortController();
+  const signal = AbortSignal.any([stall.signal, AbortSignal.timeout(maxMs)]);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stall.abort(), stallMs);
+  };
+  const aborted = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(new Error("download aborted")), { once: true });
+  });
+  aborted.catch(() => {});
+
+  try {
+    arm();
+    const res = await Promise.race([fetchFn(url, { signal }), aborted]);
+    if (!res.ok) throw new SwapFailure("asset-missing");
+    if (!res.body) return new Uint8Array(await Promise.race([res.arrayBuffer(), aborted]));
+
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        arm();
+        const { done, value } = await Promise.race([reader.read(), aborted]);
+        if (done) break;
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    } catch (err) {
+      reader.cancel().catch(() => {});
+      throw err;
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return bytes;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The effects the swap needs, injected so the whole path is testable. */
 export interface SwapIO {
   /** Write the candidate bytes, then make it executable. */
@@ -644,7 +723,13 @@ export const fsSwapIO: SwapIO = {
     await chmod(path, 0o755);
   },
   probe: async (path) => {
-    const proc = Bun.spawn([path, "--version"], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    // The probe runs inside the worker, whose environment carries WORKER_ENV. A
+    // candidate that inherited it would run as a worker too: it would skip argument
+    // handling, print nothing for --version, and run its own update check, so every
+    // update would read as a version mismatch. The env is passed explicitly because
+    // Bun.spawn otherwise uses the environment the process started with.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== WORKER_ENV));
+    const proc = Bun.spawn([path, "--version"], { env, stdout: "pipe", stderr: "ignore", stdin: "ignore" });
     const stdout = await new Response(proc.stdout).text();
     return { exitCode: (await proc.exited) ?? 1, stdout };
   },
@@ -691,7 +776,12 @@ export async function downloadAndSwap(deps: {
   version: string;
   asset?: string;
   baseUrl?: string;
+  /** The budget for the checksum fetch. */
   timeoutMs?: number;
+  /** How long the binary download may go without progress. */
+  downloadStallMs?: number;
+  /** The binary download's overall ceiling. */
+  downloadMaxMs?: number;
 }): Promise<SwapResult> {
   const asset = deps.asset ?? assetName();
   if (!asset) return { ok: false, reason: "unsupported-platform" };
@@ -703,11 +793,14 @@ export async function downloadAndSwap(deps: {
     // Reaching the release host and reading its bytes: a DNS failure, a refused
     // connection, and the abort timeout all land here rather than looking like a
     // disk problem.
-    const bytes = await swapStage("download-failed", async () => {
-      const binary = await deps.fetch(url, { signal: signal() });
-      if (!binary.ok) throw new SwapFailure("asset-missing");
-      return new Uint8Array(await binary.arrayBuffer());
-    });
+    const bytes = await swapStage("download-failed", () =>
+      fetchWithStallTimeout(
+        deps.fetch,
+        url,
+        deps.downloadStallMs ?? DOWNLOAD_STALL_MS,
+        deps.downloadMaxMs ?? DOWNLOAD_MAX_MS,
+      ),
+    );
     const expected = await swapStage("download-failed", async () => {
       const sums = await deps.fetch(`${url}.sha256`, { signal: signal() });
       if (!sums.ok) throw new SwapFailure("checksum-missing");
@@ -801,6 +894,20 @@ export function workerArgs(execPath: string, entry: string, runtimeExecPath: str
 }
 
 /**
+ * Whether the entry module is the one embedded in a compiled binary. Bun serves a
+ * compiled binary's own modules from a virtual filesystem rooted at `/$bunfs/`
+ * (`B:/~BUN/` on Windows); any other entry is a script run by the Bun runtime.
+ *
+ * The swap target is the running executable. Under the runtime that is Bun itself,
+ * so a worker started from a script must never swap: it would replace the user's
+ * Bun with a rundown release. A stamped bundle run under Bun, as the CLI tests do,
+ * passes the version gate, so this check is what stops it.
+ */
+export function isCompiledEntry(main: string): boolean {
+  return main.startsWith("/$bunfs/") || /^[A-Za-z]:[\\/]~BUN[\\/]/.test(main);
+}
+
+/**
  * Run as the internal update worker when {@link WORKER_ENV} is set, and report
  * whether it did. The caller exits when this returns true. It must be called before
  * any argument handling, which is what keeps untrusted content out of the worker's
@@ -816,8 +923,14 @@ export async function runUpdateWorkerIfRequested(opts: { version: string }): Pro
     fetch,
     // The target is the resolved executable, so the installer's convenience
     // symlink is never replaced by a regular file.
+    //
+    // Outside a compiled binary the executable is Bun, so the swap refuses with a
+    // recorded reason instead of replacing it (see {@link isCompiledEntry}). A
+    // refusal rather than a silent skip, so a broken detection shows in `status`.
     swap: (latest) =>
-      downloadAndSwap({ fetch, io: fsSwapIO, target: resolvedExecPath(), version: latest }),
+      isCompiledEntry(Bun.main)
+        ? downloadAndSwap({ fetch, io: fsSwapIO, target: resolvedExecPath(), version: latest })
+        : Promise.resolve({ ok: false, reason: "not-compiled" }),
   });
   return true;
 }
