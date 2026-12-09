@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/oyvindfanebust/rundown/compare/v0.14.0...v0.14.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* let self-update install new releases again ([#169](https://github.com/oyvindfanebust/rundown/issues/169)) ([6f5b628](https://github.com/oyvindfanebust/rundown/commit/6f5b628d90860425270d3e64c6036f595e71eae1))
+
 ## [0.14.0](https://github.com/oyvindfanebust/rundown/compare/v0.13.2...v0.14.0) (2026-10-07)
 
 
