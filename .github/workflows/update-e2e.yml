@@ -1,0 +1,41 @@
+# Live self-update gate (ADR-0001 §5): runs scripts/update-e2e.sh, which compiles
+# a binary stamped with an old version and asserts it replaces itself with the
+# latest real release. The swap logic under test is this branch's; the candidate
+# is the published release.
+#
+# Path-filtered because each run downloads the ~63 MB asset per platform:
+# - the updater, its CLI hook, the script and this workflow;
+# - .release-please-manifest.json, which only the release PR changes, so the
+#   check runs on the last step before an updater change reaches every install.
+# macOS and Linux both run, since the darwin and linux assets differ.
+name: Update E2E
+
+on:
+  pull_request:
+    paths:
+      - "src/update.ts"
+      - "src/cli.ts"
+      - "scripts/update-e2e.sh"
+      - ".github/workflows/update-e2e.yml"
+      - ".release-please-manifest.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update-e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install
+      - name: Live self-update
+        run: scripts/update-e2e.sh
