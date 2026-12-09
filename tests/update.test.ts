@@ -14,6 +14,7 @@ import {
   discoverLatestVersion,
   persistentFailureWarning,
   workerArgs,
+  isCompiledEntry,
   WORKER_ENV,
   type UpdateGateDeps,
   type GateInputs,
@@ -552,6 +553,26 @@ describe("workerArgs", () => {
 
   test("compares against this process's runtime by default", () => {
     expect(workerArgs(process.execPath, "/repo/src/cli.ts")).toEqual(["/repo/src/cli.ts"]);
+  });
+});
+
+describe("isCompiledEntry", () => {
+  // The swap target is the running executable, which under the Bun runtime is Bun
+  // itself. Only a compiled binary may swap; anything else would replace the
+  // user's Bun with a rundown release.
+  test("a compiled binary's embedded entry reads as compiled", () => {
+    expect(isCompiledEntry("/$bunfs/root/rundown")).toBe(true);
+    expect(isCompiledEntry("B:/~BUN/root/rundown.exe")).toBe(true);
+  });
+
+  test("a script run by the runtime does not", () => {
+    expect(isCompiledEntry("/repo/src/cli.ts")).toBe(false);
+    expect(isCompiledEntry("/tmp/rundown-cli-x/cli.js")).toBe(false);
+    expect(isCompiledEntry("")).toBe(false);
+  });
+
+  test("the test runner itself is not compiled, so a worker started under it cannot swap", () => {
+    expect(isCompiledEntry(Bun.main)).toBe(false);
   });
 });
 

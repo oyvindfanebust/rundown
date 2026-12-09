@@ -8,6 +8,7 @@ import {
   assetUrl,
   CANDIDATE_SUFFIX,
   fsSwapIO,
+  WORKER_ENV,
 } from "../src/update.ts";
 
 // The mutating core (ADR-0001 §5). The network is faked; the filesystem and process
@@ -37,6 +38,47 @@ function serve(bodies: Record<string, { body?: string; status?: number }>): type
     const entry = bodies[key];
     if (!entry) return new Response("not found", { status: 404 });
     return new Response(entry.body ?? "", { status: entry.status ?? 200 });
+  }) as unknown as typeof fetch;
+}
+
+/**
+ * A fetch whose asset body arrives in `chunks`, one every `gapMs`, honouring the
+ * request's abort signal the way a real fetch does. `hangAfter` stops sending
+ * after that many chunks without closing, which is a stalled connection. Every
+ * other URL is served from `rest`.
+ */
+function trickle(
+  url: string,
+  chunks: string[],
+  gapMs: number,
+  rest: Record<string, { body?: string; status?: number }>,
+  hangAfter?: number,
+): typeof fetch {
+  const plain = serve(rest);
+  return (async (u: string | URL, init?: RequestInit) => {
+    if (u.toString() !== url) return plain(u, init);
+    const signal = init?.signal ?? undefined;
+    const enc = new TextEncoder();
+    let i = 0;
+    let ctrl: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        ctrl = c;
+        signal?.addEventListener("abort", () => {
+          try {
+            ctrl.error(new DOMException("aborted", "AbortError"));
+          } catch {}
+        });
+      },
+      async pull(c) {
+        if (i === hangAfter) return new Promise<void>(() => {});
+        await Bun.sleep(gapMs);
+        if (signal?.aborted) return;
+        if (i >= chunks.length) return c.close();
+        c.enqueue(enc.encode(chunks[i++]));
+      },
+    });
+    return new Response(body, { status: 200 });
   }) as unknown as typeof fetch;
 }
 
@@ -337,6 +379,86 @@ describe("downloadAndSwap", () => {
     expect(r).toEqual({ ok: false, reason: "unexpected-error" });
     expectUntouched();
     expectNoCandidate();
+  });
+
+  test("the probe runs the candidate as a normal CLI, not as an update worker", async () => {
+    // The swap runs inside the worker, which was started with WORKER_ENV in its
+    // environment. A real candidate that inherits it runs as a worker itself: it
+    // prints nothing for --version and exits 0, which read as a version mismatch on
+    // every update. This candidate mimics that, so it reports its version only when
+    // the probe strips the marker.
+    //
+    // Bun.spawn without an explicit env passes the environment the process started
+    // with, not later edits to process.env, so the probe runs in a child process
+    // started the way the worker is.
+    const candidate = join(dir, "candidate");
+    writeFileSync(candidate, `#!/bin/sh\nif [ -n "$${WORKER_ENV}" ]; then exit 0; fi\necho 0.7.0\n`);
+    chmodSync(candidate, 0o755);
+    const script = `
+      const { fsSwapIO } = await import(${JSON.stringify(join(import.meta.dir, "../src/update.ts"))});
+      process.stdout.write(JSON.stringify(await fsSwapIO.probe(${JSON.stringify(candidate)})));
+    `;
+    const proc = Bun.spawn([process.execPath, "-e", script], {
+      env: { ...process.env, [WORKER_ENV]: "1" },
+      stdout: "pipe",
+      stderr: "inherit",
+    });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    expect(JSON.parse(out)).toEqual({ exitCode: 0, stdout: "0.7.0\n" });
+  });
+
+  describe("the binary download's time budget", () => {
+    // The asset is tens of megabytes. The short network timeout fits discovery and
+    // the checksum file, but covering the whole body with it would fail every day
+    // on a slow link. The download instead aborts only when it stops making
+    // progress, or when it passes a generous overall ceiling.
+    const body = candidateScript("0.7.0");
+    const parts = body.match(/[\s\S]{1,2}/g)!;
+    const sums = { [`${URL_BIN}.sha256`]: { body: `${sha256Hex(body)}  ${ASSET}\n` } };
+
+    test("a slow download that keeps making progress completes past the short timeout", async () => {
+      // About ten chunks 30 ms apart: over 300 ms in total, three times the short
+      // timeout, but never a gap close to the stall limit.
+      const r = await downloadAndSwap(
+        deps({}, {
+          fetch: trickle(URL_BIN, parts, 30, sums),
+          timeoutMs: 100,
+          downloadStallMs: 200,
+        }),
+      );
+      expect(parts.length * 30).toBeGreaterThan(300);
+      expect(r).toEqual({ ok: true });
+      expect(readFileSync(target, "utf-8")).toBe(body);
+    });
+
+    test("a download that stops making progress fails as a download failure", async () => {
+      const started = Date.now();
+      const r = await downloadAndSwap(
+        deps({}, {
+          fetch: trickle(URL_BIN, parts, 10, sums, 2),
+          timeoutMs: 100,
+          downloadStallMs: 150,
+        }),
+      );
+      expect(r).toEqual({ ok: false, reason: "download-failed" });
+      expect(Date.now() - started).toBeLessThan(2000);
+      expectUntouched();
+      expectNoCandidate();
+    });
+
+    test("a download that never stalls but passes the overall ceiling fails", async () => {
+      const r = await downloadAndSwap(
+        deps({}, {
+          fetch: trickle(URL_BIN, parts, 30, sums),
+          downloadStallMs: 200,
+          downloadMaxMs: 120,
+        }),
+      );
+      expect(r).toEqual({ ok: false, reason: "download-failed" });
+      expectUntouched();
+      expectNoCandidate();
+    });
   });
 
   test("the candidate uses a fixed name, so a killed worker leaves at most one stale file", async () => {

@@ -73,6 +73,13 @@ if [ "$after" = "$before" ]; then
   exit 1
 fi
 
+# The worker records its own outcome. A binary that changed for some other reason
+# must not pass while the state says the swap was refused.
+grep -q '"outcome": "updated"' "$work/update-state.json" || {
+  echo "FAIL: the state document does not record outcome \"updated\"" >&2
+  exit 1
+}
+
 # No debris: the candidate file is removed on every exit path.
 if [ -e "$target.update-candidate" ]; then
   echo "FAIL: a candidate file was left behind" >&2
