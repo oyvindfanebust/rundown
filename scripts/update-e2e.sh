@@ -6,8 +6,10 @@
 # file format, and a real cross-compiled binary — the integration details the unit
 # fakes necessarily stub out.
 #
-# Hits live GitHub and mutates a file on disk, so it is NOT run in CI — run it
-# locally before merging a change to the updater. Usage: scripts/update-e2e.sh
+# Hits live GitHub and mutates a file in a temp dir. CI runs it on macOS and Linux
+# for pull requests that touch the updater and for the release PR
+# (.github/workflows/update-e2e.yml); it also runs locally. Usage:
+# scripts/update-e2e.sh
 set -e
 
 cd "$(dirname "$0")/.."
@@ -41,13 +43,17 @@ echo "== compiling a stamped $OLD_VERSION binary for bun-$os-$arch =="
   --define "RUNDOWN_VERSION=\"$OLD_VERSION\"" \
   src/cli.ts --outfile "$target"
 
-before="$("$target" --version)"
+# The before and after probes must not arm the gate: CI=1 refuses it without
+# writing state, and the pinned config keeps them off the user's real one.
+before="$(CI=1 RUNDOWN_CONFIG="$config" "$target" --version)"
 echo "before: $before"
 [ "$before" = "$OLD_VERSION" ] || { echo "FAIL: stamp did not take, got '$before'" >&2; exit 1; }
 
 echo
 echo "== running it once: the gate should arm and the worker should swap =="
-RUNDOWN_CONFIG="$config" RUNDOWN_DEBUG=1 "$target" --version
+# The gate refuses whenever CI is set and honours the disable switch, so both are
+# cleared for this one run; a CI runner sets CI=true.
+env -u CI -u RUNDOWN_DISABLE_AUTOUPDATE RUNDOWN_CONFIG="$config" RUNDOWN_DEBUG=1 "$target" --version
 
 # The worker is detached, so poll rather than assuming it finished.
 echo
@@ -64,7 +70,7 @@ cat "$work/update-state.json" 2>/dev/null || { echo "FAIL: no state document wri
 
 echo
 echo "== the binary should now report the current real release =="
-after="$("$target" --version)"
+after="$(CI=1 RUNDOWN_CONFIG="$config" "$target" --version)"
 echo "after:  $after"
 
 if [ "$after" = "$before" ]; then
