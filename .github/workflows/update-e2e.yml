@@ -3,28 +3,55 @@
 # latest real release. The swap logic under test is this branch's; the candidate
 # is the published release.
 #
-# Path-filtered because each run downloads the ~63 MB asset per platform:
-# - the updater, its CLI hook, the script and this workflow;
+# The workflow runs on every pull request so that `update-e2e-required` always
+# reports and can be a required check: a path-filtered workflow never reports on
+# the PRs it skips, which would block them. The live test itself runs only when
+# the PR touches:
+# - the updater, its CLI hook, the script or this workflow;
 # - .release-please-manifest.json, which only the release PR changes, so the
-#   check runs on the last step before an updater change reaches every install.
+#   test runs on the last step before an updater change reaches every install.
+# It downloads the ~63 MB asset per platform, which is why it is filtered.
 # macOS and Linux both run, since the darwin and linux assets differ.
 name: Update E2E
 
 on:
   pull_request:
-    paths:
-      - "src/update.ts"
-      - "src/cli.ts"
-      - "scripts/update-e2e.sh"
-      - ".github/workflows/update-e2e.yml"
-      - ".release-please-manifest.json"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      relevant: ${{ steps.filter.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Does this change touch the updater?
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          echo "$changed"
+          if echo "$changed" | grep -qxE 'src/update\.ts|src/cli\.ts|scripts/update-e2e\.sh|\.github/workflows/update-e2e\.yml|\.release-please-manifest\.json'; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "relevant=false" >> "$GITHUB_OUTPUT"
+          fi
+
   update-e2e:
+    needs: changes
+    if: needs.changes.outputs.relevant == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -39,3 +66,22 @@ jobs:
       - run: bun install
       - name: Live self-update
         run: scripts/update-e2e.sh
+
+  # The required check. Passes when the live test passed or was not needed, and
+  # fails when change detection or either platform failed or was cancelled.
+  update-e2e-required:
+    needs: [changes, update-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Live self-update passed or was not needed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          E2E: ${{ needs.update-e2e.result }}
+        run: |
+          echo "changes: $CHANGES, update-e2e: $E2E"
+          [ "$CHANGES" = "success" ] || exit 1
+          case "$E2E" in
+            success | skipped) ;;
+            *) exit 1 ;;
+          esac
