@@ -249,7 +249,8 @@ _Avoid_: digest item, plan item, message, event (those last two are records).
 
 What `rundown digest` emits for a window: every [digest entry](#digest-entry) in the window, each
 with its [trusted values](#trusted-value), [labels](#label) and, for mail and chat, a short
-model-written summary, plus one overview summary of the window. Entries come in three lists: `meetings` by
+model-written summary, plus one overview summary of the window. A meeting carries a summary of
+what it is for when its invitation has text beyond the join details. Entries come in three lists: `meetings` by
 start, `mail` and `chat` by last activity, newest first. Beside them sit the window, the timezone,
 [generatedAt](#generatedat), per-type record and entry counts, and, when above zero, `unsummarized`,
 the number of mail and chat entries the model returned no summary for. It is a readout of the user's

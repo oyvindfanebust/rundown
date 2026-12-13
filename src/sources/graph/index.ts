@@ -16,6 +16,7 @@ import { statusOnlyError } from "../errors.ts";
 import { noDebug, type DebugSink } from "../../debug.ts";
 import type { OptionSchema, Source, SourceStatus } from "../source.ts";
 import { azureConfig, getToken, login as graphLogin, signedInAccount } from "./auth.ts";
+import { inviteText } from "./invite-body.ts";
 
 /** Graph's declared option schema — exposed on the static descriptor (registry.ts). */
 export const GRAPH_OPTIONS: OptionSchema = {
@@ -96,7 +97,7 @@ function graphGet(debug: DebugSink = noDebug, sleep = realSleep): FetchJson {
     for (let attempt = 0; ; attempt++) {
       // IdType="ImmutableId" (ADR-0018): backend ids survive folder moves, so a mail
       // item's fingerprint is durable across inbox → archive. body-content-type="text"
-      // returns a mail's uniqueBody as plain text rather than HTML.
+      // returns a mail's uniqueBody and an event's body as plain text rather than HTML.
       const r = await fetch(url, {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -149,6 +150,8 @@ interface GraphEvent {
   location?: { displayName?: unknown };
   locations?: { locationEmailAddress?: unknown }[];
   responseStatus?: { response?: unknown };
+  /** The invitation; plain text under the `outlook.body-content-type` preference. */
+  body?: { content?: unknown };
 }
 interface GraphRecipient {
   emailAddress?: GraphEmailAddress;
@@ -313,6 +316,8 @@ function toCalendarEvent(e: GraphEvent, window: Window, me: Set<string>): Calend
     originalStart: movedFrom(e, isAllDay, start),
     title: e.subject,
     location: placeBeyondRooms(e.location?.displayName, rooms),
+    // The sender's text only: join links, dial-in numbers and help links are removed here.
+    body: inviteText(e.body?.content),
     organizer: personOf(e.organizer, me),
     isOrganizer: e.isOrganizer === true,
     attendees: attendees
@@ -339,7 +344,7 @@ async function readCalendar(
       startDateTime: window.from,
       endDateTime: window.to,
       $select:
-        "id,type,subject,start,end,originalStart,isAllDay,showAs,isCancelled,isOrganizer,isOnlineMeeting,seriesMasterId,organizer,attendees,location,locations,responseStatus",
+        "id,type,subject,start,end,originalStart,isAllDay,showAs,isCancelled,isOrganizer,isOnlineMeeting,seriesMasterId,organizer,attendees,location,locations,responseStatus,body",
       $orderby: "start/dateTime",
       $top: "50",
     }) as Promise<GraphEvent[]>,

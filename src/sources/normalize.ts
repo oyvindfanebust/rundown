@@ -35,6 +35,14 @@ export const TEXT_MAX = 255;
 export const BODY_MAX = 2_000;
 
 /**
+ * Max length for a calendar invitation's text, after the source removed its join
+ * boilerplate. 1,500 keeps the 90th percentile of live invitations (about 850 chars) whole and
+ * bounds what one meeting adds to the Summarizer input (#173). Equals the Digester's
+ * INVITATION_TEXT_MAX.
+ */
+export const INVITE_BODY_MAX = 1_500;
+
+/**
  * The free-text marker (grilled design): truncate to `max` (default {@link TEXT_MAX}),
  * ending in `mark` when cut, and let absence collapse — `""`/`null`/`undefined` →
  * `undefined`, so compaction can treat presence as signal. Pass `mark = ""` for an
@@ -251,6 +259,8 @@ export interface CalendarEventSpec {
   title: string | null | undefined;
   /** Free-text place, with the room names already taken out by the source. */
   location?: string | null;
+  /** The invitation's text, with the join boilerplate already taken out by the source. */
+  body?: string | null;
   organizer: PersonSpec;
   isOrganizer: boolean;
   attendees: AttendeeSpec[];
@@ -313,6 +323,8 @@ export function calendarEventRecord(spec: CalendarEventSpec): CalendarEvent {
   };
   const location = text(spec.location);
   if (location !== undefined) record.location = untrusted(location);
+  const body = text(spec.body?.trim(), INVITE_BODY_MAX, TRUNCATION_MARKER);
+  if (body !== undefined) record.body = untrusted(body);
   if (spec.originalStart !== undefined) record.originalStart = instant(spec.originalStart, "event original start", source);
   return record;
 }

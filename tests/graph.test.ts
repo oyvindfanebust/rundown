@@ -501,14 +501,41 @@ describe("GraphSource.read calendar fields", () => {
     expect(err?.message).not.toContain("2026-02-30");
   });
 
-  test("selects every field the record needs and never the join URL or web link", async () => {
+  test("selects every field the record needs, the invitation body included, and never the join URL or web link", async () => {
     const { fetchJson, urls } = fakeFetch({ calendar: { value: [event()] } });
     await graphSource({ fetchJson }, { kinds: ["event"] }).read(WINDOW);
     const select = new URL(urls.find((u) => u.includes("/calendarView"))!).searchParams.get("$select")!.split(",");
-    for (const field of ["type", "originalStart", "isOrganizer", "isOnlineMeeting", "location", "locations", "attendees", "seriesMasterId"]) {
+    for (const field of ["type", "originalStart", "isOrganizer", "isOnlineMeeting", "location", "locations", "attendees", "seriesMasterId", "body"]) {
       expect(select).toContain(field);
     }
-    for (const field of ["onlineMeeting", "onlineMeetingUrl", "webLink", "body"]) expect(select).not.toContain(field);
+    for (const field of ["onlineMeeting", "onlineMeetingUrl", "webLink", "bodyPreview"]) expect(select).not.toContain(field);
+  });
+
+  test("an invitation body keeps the sender's text, without the join block, as Untrusted", async () => {
+    const teams = [
+      "Agenda: agree the Q3 roadmap and pick an owner for the migration.",
+      "",
+      "________________________________________________________________________________",
+      "Microsoft Teams Need help?<https://aka.ms/JoinTeamsMeeting?omkt=en-US>",
+      "Join the meeting now<https://teams.microsoft.com/l/meetup-join/abc>",
+      "Meeting ID: 330 123 456 789",
+      "Passcode: Ab12cd",
+      "________________________________________________________________________________",
+    ].join("\r\n");
+    const items = await readCalendar({
+      calendar: {
+        value: [
+          event({ id: "1", subject: "with agenda", body: { contentType: "text", content: teams } }),
+          event({ id: "2", subject: "join only", body: { contentType: "text", content: teams.split("\r\n").slice(2).join("\r\n") } }),
+          event({ id: "3", subject: "no body" }),
+        ],
+      },
+    });
+    const withAgenda = byEventTitle(items, "with agenda");
+    expect(String(withAgenda.body)).toBe("[untrusted]");
+    expect(unwrap(withAgenda.body!)).toBe("Agenda: agree the Q3 roadmap and pick an owner for the migration.");
+    expect(byEventTitle(items, "join only").body).toBeUndefined();
+    expect(byEventTitle(items, "no body").body).toBeUndefined();
   });
 });
 

@@ -104,7 +104,7 @@ Output scanning for injection patterns is still not adopted.
 | Summaries → agent | **Accepted**: the intended crossing, mitigated by Layers 1–3 |
 | Digest persisted or re-read by the agent | **Accepted**: same status as the digest |
 | Model sets a trusted field or a label | **Closed**: the output schema has only `summary` fields and strips extra keys; code fills the rest |
-| Model attaches a summary to an unknown, meeting or already-summarized entry | **Closed**: opaque per-run ids; those ids are dropped, and entries left without a summary are counted in `unsummarized` |
+| Model attaches a summary to an unknown, meeting or already-summarized entry | **Closed**: opaque per-run ids; those ids are dropped, and entries left without a summary are counted in `unsummarized`. A meeting accepts a summary only when its block has an invitation line ([#173](https://github.com/oyvindfanebust/rundown/issues/173)) |
 | Render-time exfiltration through a URL or markdown image in a label or summary | **Closed**: every label and summary is defanged |
 | `status` and `login` print the signed-in account's label | **Accepted**: the user's own account label from a first-party API, outside `Untrusted<T>` |
 | Structural URLs (join link, Outlook `webLink`, Slack permalink) | **Closed, out of scope**: not read or not kept; a code-copied URL field would be a new trust decision |

@@ -147,6 +147,11 @@ export interface CalendarEvent extends RecordBase {
   title: Untrusted<string>;
   /** Free-text place: what Graph's location says beyond the room names. Absent when nothing is left. */
   location?: Untrusted<string>;
+  /**
+   * The invitation's text with the online-meeting join boilerplate removed by the source.
+   * Summarizer input only. Absent when nothing is left.
+   */
+  body?: Untrusted<string>;
   /** Graph's organizer. An absent one is a Person with no name and an empty handle. */
   organizer: Person;
   /** The user organizes this event: Graph's `isOrganizer`. */

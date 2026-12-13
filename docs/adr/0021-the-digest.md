@@ -33,6 +33,28 @@ message does not mention them. No new unwrap site: names reach the Summarizer th
 Digester's existing `unwrap()` and the digest through `label()`. The change breaks the contract
 and ships as `feat!:`, without a deprecation period for the removed fields.
 
+**Amendment (meeting summaries, [#173](https://github.com/oyvindfanebust/rundown/issues/173)).** A meeting carries a summary when its invitation
+has text. §2 said an event has no body, which was wrong: Graph events have one, and invitations
+often state an agenda, a purpose or the decision the meeting is meant to reach. A counts-only probe
+over four weeks of live calendar found 83 of 134 events with a body and 43 with text left once the
+online-meeting join boilerplate was removed, with a median of 390 chars and a 90th percentile of
+about 870. The Graph source selects `body` as plain text, removes HTML, URLs and the Teams, Zoom,
+Google Meet and Webex join, dial-in and help lines in code (`src/sources/graph/invite-body.ts`),
+and brands what is left as the record's `body`, capped at 1,500 chars. The Digester renders it on
+an `invitation:` line in the meeting's block, taken from the first occurrence of a series that has
+text; occurrences of one series carried the same text in the probe. The instruction region asks
+for a one-sentence meeting summary, about 150 chars (`MEETING_SUMMARY_TARGET`), saying what the
+meeting is for, and tells the model to leave the meeting out when the invitation adds nothing
+beyond the title. `meetings[].summary` is model output, at most 300 chars, and absent when there
+is no invitation text or the model left the meeting out. In the id join only a meeting with an
+invitation line accepts a summary, an empty meeting summary is dropped, and a meeting without a
+summary is not counted in `unsummarized`. A meeting without invitation text still renders as
+context for the overview. Invitation text comes from whoever sent the invite, so it stays inside
+the boundary: the Summarizer reads it through the Digester's existing `unwrap()`, and nothing
+copies it out ([ADR-0022](0022-trust-boundary.md) §2). Fixture 11
+([ADR-0023](0023-hostile-input-evals.md)) checks that an instruction in an invitation is reported,
+not followed. The field is optional, so the change ships as `feat:`.
+
 ## Context
 
 `rundown brief` emitted a curated plan: the Planner asked the model for commitments, tasks,
@@ -82,6 +104,7 @@ interface MeetingBase {
   showAs?: "free" | "tentative" | "oof" | "workingElsewhere";            // trusted; absent when busy
   attendees?: string[]; moreAttendees?: number;        // label ≤ 8 names, organizer first / trusted
   continuesFromBefore?: true;
+  summary?: string;                                    // model ≤ 300; from the invitation's text
 }
 type Meeting =
   | (MeetingBase & { start: Instant; end: Instant; cancelled?: true })
@@ -127,7 +150,9 @@ interface ChatConversation {
   when a thread is flagged and `showAs` only when it is not `busy`.
 - "You" fields (`youOrganize`, `messagesFromYou`, `mentionsYou`, `lastMessage.you`) replace the
   user's own name, which never appears.
-- Meetings carry no summary: an event has no body, and a model summary would restate the title.
+- A meeting carries a summary only when its invitation has text beyond the join details and the
+  model finds it says more than the title (amended by #173; the original rule was that meetings
+  carry no summary).
 - The schema documents that a channel entry covers only the user's messages and mentions of the
   user, and that a group DM's `people` may be only the authors seen when its name cannot be read
   ([ADR-0019](0019-typed-records.md) §5).
@@ -164,7 +189,8 @@ input, joins the model's output, and copies every trusted value and label into t
   line is marked "(mentions you)" when it mentions the user. A cut message ends in "…[truncated]", whether the
   normalizer or the Digester cut it. Older messages become one line, "N earlier messages in the
   window not shown", and the entry carries a trusted `truncated` count. Meetings render as context
-  for the overview only. Timezone and weekday rendering and date-only handling move here from the
+  for the overview, and a meeting whose invitation has text also renders it on an `invitation:`
+  line, capped at 1,500 chars, for its own summary (amendment #173). Timezone and weekday rendering and date-only handling move here from the
   Planner.
 - **Input budget.** The rendered data, after the entry caps, may be at most 800,000 chars, about
   444,000 tokens of Sonnet 5's 1M context. Over it, the run fails before any Summarizer
@@ -190,8 +216,8 @@ input, joins the model's output, and copies every trusted value and label into t
   clamps a longer summary to 300 with a trailing "…", so the digest keeps its 300 cap. The parse
   used to enforce 300, which the prompt also stated, so one summary over it failed all three
   attempts and the run. Live summaries measure a p99 of 221 chars and a maximum of 263.
-- **The id join.** Code joins entry summaries on the opaque id. Unknown ids, ids of a meeting and
-  duplicates (the first wins) are dropped. A mail or chat entry left without a summary is counted
+- **The id join.** Code joins entry summaries on the opaque id. Unknown ids, ids of a meeting
+  without an invitation line and duplicates (the first wins) are dropped. A mail or chat entry left without a summary is counted
   in `unsummarized` and keeps its code-filled fields. Neither case triggers a retry: a missing
   summary is a smaller harm than one attached to the wrong entry.
 - **Extra keys are stripped.** The output schema strips keys it does not define instead of
