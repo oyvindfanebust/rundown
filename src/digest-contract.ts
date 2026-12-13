@@ -58,6 +58,8 @@ export const OVERVIEW_TARGET = 800;
 export const ENTRY_SUMMARY_MAX = 300;
 /** Entry summary length the prompt asks for; well under `ENTRY_SUMMARY_MAX`. */
 export const ENTRY_SUMMARY_TARGET = 180;
+/** Meeting summary length the prompt asks for: one sentence, under `ENTRY_SUMMARY_MAX` like the rest. */
+export const MEETING_SUMMARY_TARGET = 150;
 /** Longest entry summary the Summarizer output parse accepts: a sanity bound, not the digest cap. */
 export const ENTRY_SUMMARY_PARSE_MAX = 1000;
 /** Most names a `people` or `attendees` list carries; the rest are counted. */
@@ -115,6 +117,10 @@ const meetingBase = {
   attendees: names(`Up to ${NAMES_MAX} attendee names, organizer first, rooms and you excluded.`),
   moreAttendees: optCount("Attendees beyond the names listed, including any without a display name."),
   continuesFromBefore: flag("The meeting started before the window."),
+  summary: model(
+    z.string().max(ENTRY_SUMMARY_MAX).optional(),
+    `What the meeting is for (its agenda, purpose or the decision it is meant to reach), from the invitation's text, at most ${ENTRY_SUMMARY_MAX} chars. Absent when the invitation has no text beyond its join details, or adds nothing beyond the title.`,
+  ),
 };
 
 const OneOffMeeting = container(
@@ -399,8 +405,8 @@ export const DIGEST_JSON_SCHEMA: Record<string, unknown> = jsonSchemaOf(DigestSc
 // ── What the Summarizer returns ──
 
 /**
- * The Summarizer's output: the overview and one summary per mail or chat entry, keyed by the
- * opaque per-run id the Digester rendered. Not strict: extra keys are stripped by the parse
+ * The Summarizer's output: the overview and one summary per mail or chat entry, and per meeting
+ * with an invitation, keyed by the opaque per-run id the Digester rendered. Not strict: extra keys are stripped by the parse
  * rather than failing it, so the model cannot set any other field and a stray key costs no
  * retry. An overview over `OVERVIEW_MAX` or an entry summary over `ENTRY_SUMMARY_PARSE_MAX` fails
  * the parse; an entry summary between `ENTRY_SUMMARY_MAX` and that bound parses, and the Digester

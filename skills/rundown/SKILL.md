@@ -113,6 +113,7 @@ here by path.
 | `meetings[].attendees` | label | Up to 8 attendee names, organizer first, rooms and you excluded. |
 | `meetings[].moreAttendees` | trusted | Attendees beyond the names listed, including any without a name. |
 | `meetings[].continuesFromBefore` | trusted | The meeting started before the window. |
+| `meetings[].summary` | model | What the meeting is for (agenda, purpose or the decision it is meant to reach), from the invitation, at most 300 chars. Absent when the invitation has no text beyond its join details or adds nothing beyond the title. |
 | `meetings[].start` | trusted | One-off start: an instant, or a `YYYY-MM-DD` date when `allDay`. |
 | `meetings[].end` | trusted | One-off end: an instant, or a date when `allDay` (exclusive). |
 | `meetings[].cancelled` | trusted | The one-off meeting is cancelled. |

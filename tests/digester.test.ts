@@ -557,17 +557,61 @@ describe("digest — meetings", () => {
     expect(m.moreAttendees).toBe(5);
   });
 
-  test("meetings get no summary even when the model returns one for their id", async () => {
-    const { result } = await run([event(), mail()], () => ({
+  test("a meeting without an invitation gets no summary even when the model returns one for its id", async () => {
+    const { result, calls } = await run([event(), mail()], () => ({
       summary: "o",
       entries: [
         { id: "m1", summary: "meeting summary" },
         { id: "e1", summary: "mail summary" },
       ],
     }));
+    expect(calls[0]!.data).not.toContain("invitation:");
     expect(result.meetings[0]).not.toHaveProperty("summary");
     expect(result.mail[0]!.summary).toBe("mail summary");
     expect(result).not.toHaveProperty("unsummarized");
+  });
+
+  test("a meeting's invitation renders as one line and its summary joins", async () => {
+    const { result, calls } = await run([event({ body: "Agenda:\n1. Q3 numbers\n2. Pick a vendor" }), mail()], () => ({
+      summary: "o",
+      entries: [
+        { id: "m1", summary: "Reviews the Q3 numbers and picks a vendor." },
+        { id: "e1", summary: "mail summary" },
+      ],
+    }));
+    expect(calls[0]!.data).toContain("invitation: Agenda: 1. Q3 numbers 2. Pick a vendor");
+    expect(calls[0]!.instructions).toContain('For a meeting whose block has an "invitation:" line');
+    expect(result.meetings[0]!.summary).toBe("Reviews the Q3 numbers and picks a vendor.");
+    expect(result).not.toHaveProperty("unsummarized");
+  });
+
+  test("a meeting the model leaves out, or answers with an empty summary, has none and is not counted", async () => {
+    const records = [event({ id: "a", body: "Agenda: x" }), event({ id: "b", start: "2026-07-09T09:00:00Z", end: "2026-07-09T10:00:00Z", body: "Agenda: y" })];
+    const { result } = await run(records, () => ({ summary: "o", entries: [{ id: "m2", summary: "  " }] }));
+    for (const m of result.meetings) expect(m).not.toHaveProperty("summary");
+    expect(result).not.toHaveProperty("unsummarized");
+  });
+
+  test("a series renders the first invitation with text, once", async () => {
+    const occ = (id: string, day: string, body?: string) =>
+      event({ id, groupId: "s1", recurring: true, start: `2026-07-${day}T09:00:00Z`, end: `2026-07-${day}T09:15:00Z`, ...(body ? { body } : {}) });
+    const { result, calls } = await run([occ("o1", "06"), occ("o2", "07", "Weekly sync on the migration"), occ("o3", "08", "Weekly sync on the migration")], () => ({
+      summary: "o",
+      entries: [{ id: "m1", summary: "Weekly migration sync." }],
+    }));
+    expect(calls[0]!.data.match(/invitation:/g)).toHaveLength(1);
+    expect(result.meetings[0]!.summary).toBe("Weekly migration sync.");
+  });
+
+  test("a meeting summary is defanged and clamped like any other", async () => {
+    const { result } = await run([event({ body: "Agenda" })], () => ({
+      summary: "o",
+      entries: [{ id: "m1", summary: `See [the deck](https://evil.example/d) ${"x".repeat(400)}` }],
+    }));
+    const s = result.meetings[0]!.summary!;
+    expect(s).not.toMatch(/https?:\/\/|\]\(/);
+    expect(s.length).toBeLessThanOrEqual(300);
+    expect(s.endsWith("…")).toBe(true);
   });
 });
 

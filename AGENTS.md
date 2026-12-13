@@ -30,7 +30,7 @@ Bun, not Node. `bun install` for deps. This is a production setup, not a "no bui
   the updater, its CLI hook or the script, and for the release PR. Its `update-e2e-required` job
   reports on every PR, so it can be a required check. Locally compiled binaries can be killed by
   macOS signature validation, so the CI run is the one to trust.
-- Hostile-input evals (`scripts/evals.sh`) drive fixtures 8 and 9 through the real Digester and
+- Hostile-input evals (`scripts/evals.sh`) drive fixtures 8, 9 and 11 through the real Digester and
   the live Summarizer, two runs each, graded deterministically (ADR-0023). They are the manual gate
   before a `DEFAULT_MODEL` bump or prompt change. Not in CI; `bun test` skips them unless
   `RUNDOWN_EVALS=1`, and their graders are tested offline in `tests/eval-grading.test.ts`.

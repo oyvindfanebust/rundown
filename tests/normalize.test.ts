@@ -1,6 +1,15 @@
 import { test, expect, describe } from "bun:test";
 import { untrusted, unwrap } from "../src/trust.ts";
-import { BODY_MAX, TEXT_MAX, text, chatMessageRecord, type ChatMessageSpec } from "../src/sources/normalize.ts";
+import {
+  BODY_MAX,
+  INVITE_BODY_MAX,
+  TEXT_MAX,
+  text,
+  calendarEventRecord,
+  chatMessageRecord,
+  type CalendarEventSpec,
+  type ChatMessageSpec,
+} from "../src/sources/normalize.ts";
 
 // The record builders are exercised through each source's tests too; these pin the
 // builder's own invariants with the Slack builder, the one with no source-side parsing.
@@ -135,5 +144,43 @@ describe("fingerprint and entryKey (#108)", () => {
   test("the group key is domain-separated from the record key", () => {
     const a = chat();
     expect(a.entryKey).not.toBe(a.fingerprint);
+  });
+});
+
+describe("calendar invitation body (#173)", () => {
+  const spec = (body?: string | null): CalendarEventSpec => ({
+    id: "ev1",
+    continuesFromBefore: false,
+    isAllDay: false,
+    start: "2026-07-08T09:00:00Z",
+    end: "2026-07-08T09:30:00Z",
+    title: "Review",
+    organizer: { name: "Ada", handle: "ada@x.test", isMe: false },
+    isOrganizer: false,
+    attendees: [],
+    rooms: [],
+    myResponse: "accepted",
+    showAs: "busy",
+    isCancelled: false,
+    isOnlineMeeting: true,
+    recurring: false,
+    ...(body === undefined ? {} : { body }),
+  });
+
+  test("brands the body Untrusted", () => {
+    const e = calendarEventRecord(spec("Agenda: pick a vendor"));
+    expect(String(e.body)).toBe("[untrusted]");
+    expect(unwrap(e.body!)).toBe("Agenda: pick a vendor");
+  });
+
+  test("truncates at INVITE_BODY_MAX with …[truncated]", () => {
+    const e = calendarEventRecord(spec("x".repeat(INVITE_BODY_MAX + 50)));
+    const body = unwrap(e.body!);
+    expect(body.length).toBe(INVITE_BODY_MAX);
+    expect(body.endsWith("…[truncated]")).toBe(true);
+  });
+
+  test("an absent, null, empty or blank body is absent", () => {
+    for (const body of [undefined, null, "", "  \n "]) expect(calendarEventRecord(spec(body))).not.toHaveProperty("body");
   });
 });
