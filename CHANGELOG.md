@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/oyvindfanebust/rundown/compare/v0.14.1...v0.15.0) (2026-12-13)
+
+
+### Features
+
+* summarize calendar invite bodies into meeting entries ([#174](https://github.com/oyvindfanebust/rundown/issues/174)) ([384b8b7](https://github.com/oyvindfanebust/rundown/commit/384b8b7ab0073eb71f36e2dc6421b1e181415449)), closes [#173](https://github.com/oyvindfanebust/rundown/issues/173)
+
 ## [0.14.1](https://github.com/oyvindfanebust/rundown/compare/v0.14.0...v0.14.1) (2026-12-09)
 
 
